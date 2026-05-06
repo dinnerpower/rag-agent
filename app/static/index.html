@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Enterprise RAG Knowledge Base</title>
+  <style>
+    :root { color-scheme: light dark; font-family: Inter, "Microsoft YaHei", system-ui, sans-serif; }
+    body { margin: 0; background: #0f172a; color: #e2e8f0; }
+    header { padding: 28px 36px; background: linear-gradient(135deg, #1e293b, #0f766e); }
+    main { display: grid; grid-template-columns: 360px 1fr; gap: 18px; padding: 18px; }
+    section { background: #111827; border: 1px solid #334155; border-radius: 14px; padding: 18px; box-shadow: 0 10px 30px #0003; }
+    h1 { margin: 0 0 8px; font-size: 28px; }
+    h2 { margin: 0 0 14px; font-size: 18px; }
+    label { display: block; margin: 12px 0 6px; color: #cbd5e1; }
+    input, textarea, button { box-sizing: border-box; width: 100%; border-radius: 10px; border: 1px solid #475569; padding: 10px 12px; font: inherit; }
+    input, textarea { background: #020617; color: #e2e8f0; }
+    button { margin-top: 12px; background: #14b8a6; color: #042f2e; border: 0; font-weight: 700; cursor: pointer; }
+    button.secondary { background: #334155; color: #e2e8f0; }
+    button:hover { filter: brightness(1.1); }
+    .muted { color: #94a3b8; font-size: 13px; }
+    .doc, .source { border: 1px solid #334155; border-radius: 10px; padding: 10px; margin: 8px 0; background: #0b1220; }
+    #answer { min-height: 180px; white-space: pre-wrap; line-height: 1.6; }
+    #sources { max-height: 280px; overflow: auto; }
+    @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>企业级 AI 知识库</h1>
+    <div class="muted">LangChain + Chroma + FastAPI：文档上传、切片向量化、语义检索、流式对话问答</div>
+  </header>
+
+  <main>
+    <section>
+      <h2>1. 文档上传</h2>
+      <label>知识库名称</label>
+      <input id="kb" value="default" />
+      <label>选择文档</label>
+      <input id="files" type="file" multiple />
+      <button onclick="upload()">上传并向量化</button>
+      <button class="secondary" onclick="loadDocs()">刷新文档列表</button>
+      <p class="muted">支持 PDF、DOCX、PPTX、Excel、CSV/TSV、Markdown、HTML、TXT、JSON。</p>
+      <div id="docs"></div>
+    </section>
+
+    <section>
+      <h2>2. 流式问答</h2>
+      <label>问题</label>
+      <textarea id="question" rows="4" placeholder="请输入要向知识库提问的问题..."></textarea>
+      <button onclick="ask()">开始流式问答</button>
+      <h2 style="margin-top:18px;">回答</h2>
+      <div id="answer" class="doc"></div>
+      <h2 style="margin-top:18px;">引用来源</h2>
+      <div id="sources"></div>
+    </section>
+  </main>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    async function upload() {
+      const files = $("files").files;
+      if (!files.length) return alert("请选择文件");
+      const form = new FormData();
+      form.append("knowledge_base", $("kb").value || "default");
+      for (const file of files) form.append("files", file);
+      const res = await fetch("/api/documents/upload", { method: "POST", body: form });
+      const data = await res.json();
+      if (!res.ok) return alert(JSON.stringify(data, null, 2));
+      await loadDocs();
+      alert("上传完成");
+    }
+
+    async function loadDocs() {
+      const kb = encodeURIComponent($("kb").value || "default");
+      const res = await fetch(`/api/documents?knowledge_base=${kb}`);
+      const docs = await res.json();
+      $("docs").innerHTML = docs.map(doc => `
+        <div class="doc">
+          <b>${escapeHtml(doc.filename)}</b><br/>
+          <span class="muted">状态：${doc.status}；切片：${doc.chunk_count}；ID：${doc.id}</span>
+          ${doc.error ? `<div style="color:#fca5a5">${escapeHtml(doc.error)}</div>` : ""}
+        </div>
+      `).join("") || `<p class="muted">暂无文档</p>`;
+    }
+
+    async function ask() {
+      $("answer").textContent = "";
+      $("sources").innerHTML = "";
+      const res = await fetch("/api/chat/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          knowledge_base: $("kb").value || "default",
+          message: $("question").value,
+          top_k: 5
+        })
+      });
+      if (!res.ok || !res.body) {
+        $("answer").textContent = await res.text();
+        return;
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split("\n\n");
+        buffer = events.pop() || "";
+        for (const raw of events) handleSse(raw);
+      }
+    }
+
+    function handleSse(raw) {
+      const dataLine = raw.split("\n").find(line => line.startsWith("data: "));
+      if (!dataLine) return;
+      const payload = JSON.parse(dataLine.slice(6));
+      if (payload.type === "token") $("answer").textContent += payload.content;
+      if (payload.type === "sources") {
+        $("sources").innerHTML = payload.sources.map((s, i) => `
+          <div class="source">
+            <b>[${i + 1}] ${escapeHtml(s.filename || s.doc_id || "source")}</b>
+            <div class="muted">chunk: ${s.chunk_index ?? ""} score: ${s.score ?? ""}</div>
+            <div>${escapeHtml((s.content || "").slice(0, 360))}</div>
+          </div>
+        `).join("");
+      }
+      if (payload.type === "error") $("answer").textContent += `\n[ERROR] ${payload.message}`;
+    }
+
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, s => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[s]));
+    }
+
+    loadDocs();
+  </script>
+</body>
+</html>

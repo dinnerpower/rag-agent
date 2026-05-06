@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+data/uploads/*
+data/chroma/*
+data/*.db
+data/*.db-*
+!data/uploads/.gitkeep
+!data/chroma/.gitkeep
