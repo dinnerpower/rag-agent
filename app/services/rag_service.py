@@ -5,26 +5,21 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_openai import ChatOpenAI
 
 from app.core.config import Settings
 from app.core.security import normalize_knowledge_base
 from app.models.schemas import ChatMessage, ChatRequest, ChatResponse, SourceChunk
-from app.services.vector_store import similarity_search
-from langchain_openai import ChatOpenAI
+from app.services.cache import LayeredCache
+from app.services.factory import create as factory_create
 from app.services.hybrid_retriever import HybridRetriever, rrf_fuse
 
 
 class RagService:
-    """MVP RAG service.
-
-    固定链路：
-    1. 使用 Ollama embedding 在 Chroma 中语义召回
-    2. 使用 OpenAI Chat Model 基于召回上下文生成答案
-    """
-
     def __init__(self, settings: Settings, repo=None):
         self.settings = settings
         self.repo = repo
+        self.cache = LayeredCache(settings)
 
     async def retrieve(
         self,
@@ -33,33 +28,71 @@ class RagService:
         knowledge_base: str,
         top_k: int | None = None,
         doc_ids: list[str] | None = None,
+        is_secondary: bool = False,
     ) -> list[SourceChunk]:
         kb = normalize_knowledge_base(knowledge_base)
-        queries = await self.rewrite_queries(query)
+        queries = await self.rewrite_queries(query) if not is_secondary else [query]
         retriever = HybridRetriever(self.settings, self.repo)
 
         result_lists = []
         for q in queries:
             result_lists.append(
-                retriever.search(
-                    query=q,
-                    knowledge_base=kb,
-                    doc_ids=doc_ids,
-                )
+                retriever.search(query=q, knowledge_base=kb, doc_ids=doc_ids)
             )
 
         fused = rrf_fuse(result_lists)
+        top_n = self.settings.rerank_top_n if not is_secondary else self.settings.rerank_top_n * 2
+        return fused[:top_n]
 
-        return fused[: self.settings.rerank_top_n]
+    async def _secondary_retrieve(
+        self,
+        query: str,
+        knowledge_base: str,
+        doc_ids: list[str] | None = None,
+    ) -> list[SourceChunk]:
+        retriever = HybridRetriever(self.settings, self.repo)
+        result_lists = []
+        for q in [query]:
+            result_lists.append(
+                retriever.search(query=q, knowledge_base=knowledge_base, doc_ids=doc_ids)
+            )
+        fused = rrf_fuse(result_lists)
+        return fused[:self.settings.rerank_top_n * 2]
+
+    def _confidence_score(self, sources: list[SourceChunk]) -> float:
+        if not sources:
+            return 0.0
+        scores = [s.score for s in sources if s.score is not None]
+        if not scores:
+            return 0.0
+        return sum(scores) / len(scores)
 
     async def chat(self, request: ChatRequest) -> ChatResponse:
         session_id = request.session_id or uuid.uuid4().hex
+        kb = normalize_knowledge_base(request.knowledge_base)
+
+        cache_key_parts = ("qa", kb, request.message, str(request.top_k))
+        cached = self.cache.get(*cache_key_parts)
+        if cached is not None:
+            return ChatResponse(answer=cached["answer"], session_id=session_id, sources=cached["sources"])
+
         sources = await self.retrieve(
             query=request.message,
-            knowledge_base=request.knowledge_base,
+            knowledge_base=kb,
             top_k=request.top_k,
             doc_ids=request.doc_ids,
         )
+
+        confidence = self._confidence_score(sources)
+        if self.settings.secondary_retrieval_enabled and confidence < self.settings.secondary_retrieval_threshold:
+            secondary = await self._secondary_retrieve(request.message, kb, request.doc_ids)
+            seen = {s.chunk_id for s in sources if s.chunk_id}
+            for s in secondary:
+                if s.chunk_id not in seen:
+                    sources.append(s)
+                    seen.add(s.chunk_id)
+            sources = sources[:self.settings.rerank_top_n * 2]
+
         answer_parts: list[str] = []
         async for token in self._generate_answer(
             question=request.message,
@@ -67,28 +100,55 @@ class RagService:
             history=request.history,
         ):
             answer_parts.append(token)
-        return ChatResponse(answer="".join(answer_parts), session_id=session_id, sources=sources)
+        answer = "".join(answer_parts)
+
+        self.cache.set(*cache_key_parts, value={"answer": answer, "sources": sources})
+        return ChatResponse(answer=answer, session_id=session_id, sources=sources)
 
     async def stream_chat(self, request: ChatRequest) -> AsyncIterator[dict[str, Any]]:
         session_id = request.session_id or uuid.uuid4().hex
+        kb = normalize_knowledge_base(request.knowledge_base)
+
+        cache_key_parts = ("qa", kb, request.message, str(request.top_k))
+        cached = self.cache.get(*cache_key_parts)
+        if cached is not None:
+            yield {"type": "session", "session_id": session_id}
+            yield {"type": "sources", "sources": cached["sources"]}
+            yield {"type": "token", "content": cached["answer"]}
+            yield {"type": "done"}
+            return
+
         sources = await self.retrieve(
             query=request.message,
-            knowledge_base=request.knowledge_base,
+            knowledge_base=kb,
             top_k=request.top_k,
             doc_ids=request.doc_ids,
         )
 
+        confidence = self._confidence_score(sources)
+        if self.settings.secondary_retrieval_enabled and confidence < self.settings.secondary_retrieval_threshold:
+            secondary = await self._secondary_retrieve(request.message, kb, request.doc_ids)
+            seen = {s.chunk_id for s in sources if s.chunk_id}
+            for s in secondary:
+                if s.chunk_id not in seen:
+                    sources.append(s)
+                    seen.add(s.chunk_id)
+            sources = sources[:self.settings.rerank_top_n * 2]
+
         yield {"type": "session", "session_id": session_id}
         yield {"type": "sources", "sources": [source.model_dump() for source in sources]}
 
+        answer_parts: list[str] = []
         async for token in self._generate_answer(
             question=request.message,
             sources=sources,
             history=request.history,
         ):
+            answer_parts.append(token)
             yield {"type": "token", "content": token}
 
         yield {"type": "done"}
+        self.cache.set(*cache_key_parts, value={"answer": "".join(answer_parts), "sources": sources})
 
     async def rewrite_queries(self, question: str) -> list[str]:
         if not self.settings.query_rewrite_enabled:
@@ -96,7 +156,7 @@ class RagService:
 
         llm = ChatOpenAI(
             model=self.settings.openai_chat_model,
-            api_key="sk-996dad807661430d86144fdf390fa24f",
+            api_key=self.settings.openai_api_key,
             base_url=self.settings.openai_base_url,
             temperature=0,
         )
@@ -117,8 +177,7 @@ class RagService:
             for line in resp.content.splitlines()
             if line.strip()
         ]
-
-        return [question] + queries[: self.settings.query_rewrite_count]
+        return [question] + queries[:self.settings.query_rewrite_count]
 
     async def _generate_answer(
         self,
@@ -130,10 +189,10 @@ class RagService:
         if not self.settings.openai_api_key:
             yield "缺少 OPENAI_API_KEY，请先在 .env 中填写你的 OpenAI API Key。"
             return
-        print(self.settings.openai_api_key)
+
         llm = ChatOpenAI(
             model=self.settings.openai_chat_model,
-            api_key="sk-996dad807661430d86144fdf390fa24f",
+            api_key=self.settings.openai_api_key,
             base_url=self.settings.openai_base_url,
             temperature=0,
             streaming=True,

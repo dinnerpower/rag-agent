@@ -24,6 +24,8 @@ from app.models.schemas import (
 from app.services.document_service import DocumentService
 from app.services.rag_service import RagService
 from app.services.repository import MetadataRepository
+from app.models.schemas import EvalRequest, EvalReport
+from app.evaluation.runner import run_evaluation, evaluate_retrieval, evaluate_generation
 
 
 def create_app() -> FastAPI:
@@ -73,6 +75,55 @@ def get_rag_service(
 @app.get("/", include_in_schema=False)
 async def index():
     return FileResponse(Path(__file__).parent / "static" / "index.html")
+
+
+@app.post("/api/evaluation/run", response_model=dict, summary="运行检索与生成联合测评")
+async def evaluation(
+    request: EvalRequest,
+    settings: Annotated[Settings, Depends(get_settings)],
+    repo: Annotated[MetadataRepository, Depends(get_repo)],
+):
+    from app.core.config import Settings
+    return await run_evaluation(
+        settings=settings,
+        repo=repo,
+        samples=request.samples,
+        knowledge_base=request.knowledge_base,
+        top_k=request.top_k,
+        doc_ids=request.doc_ids,
+    )
+
+
+@app.post("/api/evaluation/retrieval", response_model=EvalReport, summary="仅测评检索链路（MRR/Hit/Precision/Recall）")
+async def evaluation_retrieval(
+    request: EvalRequest,
+    settings: Annotated[Settings, Depends(get_settings)],
+    repo: Annotated[MetadataRepository, Depends(get_repo)],
+):
+    return await evaluate_retrieval(
+        settings=settings,
+        repo=repo,
+        samples=request.samples,
+        knowledge_base=request.knowledge_base,
+        top_k=request.top_k,
+        doc_ids=request.doc_ids,
+    )
+
+
+@app.post("/api/evaluation/generation", response_model=EvalReport, summary="仅测评生成链路（RAGAS指标）")
+async def evaluation_generation(
+    request: EvalRequest,
+    settings: Annotated[Settings, Depends(get_settings)],
+    repo: Annotated[MetadataRepository, Depends(get_repo)],
+):
+    return await evaluate_generation(
+        settings=settings,
+        repo=repo,
+        samples=request.samples,
+        knowledge_base=request.knowledge_base,
+        top_k=request.top_k,
+        doc_ids=request.doc_ids,
+    )
 
 
 @app.get("/health")

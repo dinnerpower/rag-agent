@@ -7,6 +7,8 @@ from typing import Any
 from bs4 import BeautifulSoup
 from langchain_core.documents import Document
 
+from app.core.config import get_settings
+
 
 SUPPORTED_EXTENSIONS = {
     ".pdf",
@@ -75,6 +77,14 @@ def _load_pdf(path: Path, base_meta: dict[str, Any]) -> list[Document]:
         text = page.extract_text() or ""
         if text.strip():
             documents.append(Document(page_content=text, metadata={**base_meta, "page": page_no}))
+    if not documents:
+        settings = get_settings()
+        if settings.ocr_enabled or settings.vlm_enabled:
+            from app.services.document_processor import DocumentProcessor
+            processor = DocumentProcessor(settings)
+            enhanced = processor.enhance_document_text(path, "")
+            if enhanced.strip():
+                documents.append(Document(page_content=enhanced, metadata={**base_meta, "page": 1, "source": "ocr"}))
     return documents
 
 
@@ -82,6 +92,12 @@ def _load_docx(path: Path, base_meta: dict[str, Any]) -> list[Document]:
     import docx2txt
 
     text = docx2txt.process(str(path)) or ""
+    if not text.strip():
+        settings = get_settings()
+        if settings.ocr_enabled or settings.vlm_enabled:
+            from app.services.document_processor import DocumentProcessor
+            processor = DocumentProcessor(settings)
+            text = processor.enhance_document_text(path, "")
     return [Document(page_content=text, metadata=base_meta)] if text.strip() else []
 
 
@@ -101,6 +117,14 @@ def _load_pptx(path: Path, base_meta: dict[str, Any]) -> list[Document]:
         text = "\n".join(part for part in parts if part.strip())
         if text.strip():
             documents.append(Document(page_content=text, metadata={**base_meta, "page": slide_index, "slide": slide_index}))
+    if not documents:
+        settings = get_settings()
+        if settings.ocr_enabled or settings.vlm_enabled:
+            from app.services.document_processor import DocumentProcessor
+            processor = DocumentProcessor(settings)
+            enhanced = processor.enhance_document_text(path, "")
+            if enhanced.strip():
+                documents.append(Document(page_content=enhanced, metadata={**base_meta, "page": 1, "source": "ocr"}))
     return documents
 
 

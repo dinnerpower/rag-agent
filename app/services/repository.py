@@ -46,6 +46,7 @@ class MetadataRepository:
                     stored_path TEXT NOT NULL,
                     content_type TEXT,
                     size_bytes INTEGER NOT NULL,
+                    file_hash TEXT DEFAULT '',
                     status TEXT NOT NULL,
                     chunk_count INTEGER NOT NULL DEFAULT 0,
                     error TEXT,
@@ -64,12 +65,18 @@ class MetadataRepository:
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_documents_kb ON documents(knowledge_base);
+                CREATE INDEX IF NOT EXISTS idx_documents_hash ON documents(file_hash);
                 CREATE INDEX IF NOT EXISTS idx_chunks_document_id ON chunks(document_id);
                 CREATE INDEX IF NOT EXISTS idx_chunks_kb ON chunks(knowledge_base);
                 """
             )
+            for col in ("content", "file_hash"):
+                try:
+                    conn.execute(f"ALTER TABLE chunks ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+                except sqlite3.OperationalError:
+                    pass
             try:
-                conn.execute("ALTER TABLE chunks ADD COLUMN content TEXT NOT NULL DEFAULT ''")
+                conn.execute("ALTER TABLE documents ADD COLUMN file_hash TEXT DEFAULT ''")
             except sqlite3.OperationalError:
                 pass
 
@@ -82,6 +89,7 @@ class MetadataRepository:
         stored_path: str,
         content_type: str | None,
         size_bytes: int,
+        file_hash: str = "",
         status: str = "uploaded",
     ) -> DocumentInfo:
         created_at = utcnow_iso()
@@ -90,15 +98,23 @@ class MetadataRepository:
                 """
                 INSERT INTO documents (
                     id, knowledge_base, filename, stored_path, content_type,
-                    size_bytes, status, chunk_count, error, created_at
+                    size_bytes, file_hash, status, chunk_count, error, created_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?)
                 """,
-                (doc_id, knowledge_base, filename, stored_path, content_type, size_bytes, status, created_at),
+                (doc_id, knowledge_base, filename, stored_path, content_type, size_bytes, file_hash, status, created_at),
             )
         doc = self.get_document(doc_id)
         assert doc is not None
         return doc
+
+    def find_by_hash(self, file_hash: str, knowledge_base: str) -> DocumentInfo | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM documents WHERE file_hash = ? AND knowledge_base = ? ORDER BY created_at DESC LIMIT 1",
+                (file_hash, knowledge_base),
+            ).fetchone()
+        return self._row_to_document(row) if row else None
 
     def update_document_status(
         self,

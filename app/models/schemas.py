@@ -71,3 +71,30 @@ class DeleteResponse(BaseModel):
     id: str
     deleted_chunks: int
     ok: bool
+
+
+# -------- Evaluation --------
+class EvalSample(BaseModel):
+    question: str
+    ground_truth: str
+    answer: str = ""
+    retrieved_contexts: list[str] = []
+    source_doc_ids: list[str] = []
+
+
+class EvalRequest(BaseModel):
+    knowledge_base: str = "default"
+    samples: list[EvalSample]
+    top_k: int = Field(default=5, ge=1, le=30)
+    doc_ids: list[str] | None = None
+
+
+class EvalMetric(BaseModel):
+    name: str
+    value: float
+
+
+class EvalReport(BaseModel):
+    metrics: list[EvalMetric]
+    samples: list[EvalSample]
+    detail: dict[str, float] = Field(default_factory=dict)

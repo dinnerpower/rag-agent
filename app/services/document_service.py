@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import uuid
 from pathlib import Path
 
@@ -9,7 +10,9 @@ from langchain_core.documents import Document
 from app.core.config import Settings
 from app.core.security import normalize_knowledge_base, safe_filename
 from app.models.schemas import DeleteResponse, DocumentInfo
+from app.services.cache import LayeredCache
 from app.services.document_loader import SUPPORTED_EXTENSIONS, load_document
+from app.services.factory import create as factory_create
 from app.services.repository import MetadataRepository
 from app.services.splitter import split_documents
 from app.services.vector_store import add_chunks, delete_chunks
@@ -19,6 +22,14 @@ class DocumentService:
     def __init__(self, settings: Settings, repo: MetadataRepository):
         self.settings = settings
         self.repo = repo
+        self.cache = LayeredCache(settings)
+
+    def _compute_hash(self, path: Path) -> str:
+        h = hashlib.sha256()
+        with path.open("rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()
 
     async def save_and_index_upload(self, file: UploadFile, knowledge_base: str) -> DocumentInfo:
         kb = normalize_knowledge_base(knowledge_base)
@@ -33,6 +44,13 @@ class DocumentService:
         stored_path = kb_dir / f"{doc_id}_{filename}"
         size_bytes = await self._save_upload(file, stored_path)
 
+        file_hash = self._compute_hash(stored_path)
+
+        existing = self.repo.find_by_hash(file_hash, kb)
+        if existing and existing.status == "indexed":
+            Path(stored_path).unlink(missing_ok=True)
+            return existing
+
         self.repo.create_document(
             doc_id=doc_id,
             knowledge_base=kb,
@@ -40,11 +58,13 @@ class DocumentService:
             stored_path=str(stored_path),
             content_type=file.content_type,
             size_bytes=size_bytes,
+            file_hash=file_hash,
             status="uploaded",
         )
 
         try:
-            parsed_docs = load_document(stored_path, filename=filename, document_id=doc_id, knowledge_base=kb)
+            parser = factory_create("parser", self.settings.factory_parser)
+            parsed_docs = parser.parse(stored_path, filename=filename, document_id=doc_id, knowledge_base=kb)
             if not parsed_docs:
                 raise ValueError("未能从文档中解析出可索引文本")
             chunks = split_documents(parsed_docs, self.settings)
@@ -68,7 +88,8 @@ class DocumentService:
                 )
             )
             self.repo.update_document_status(doc_id, status="indexed", chunk_count=len(chunks), error=None)
-        except Exception as exc:  # noqa: BLE001 - keep upload record with failure reason
+            self.cache.invalidate(f"qa:{kb}")
+        except Exception as exc:
             self.repo.update_document_status(doc_id, status="failed", error=str(exc)[:1000])
 
         doc = self.repo.get_document(doc_id)
@@ -102,6 +123,7 @@ class DocumentService:
         deleted = delete_chunks(doc.knowledge_base, chunk_ids)
         Path(doc.stored_path).unlink(missing_ok=True)
         self.repo.delete_document(doc_id)
+        self.cache.invalidate(f"qa:{doc.knowledge_base}")
         return DeleteResponse(id=doc_id, deleted_chunks=deleted, ok=True)
 
 

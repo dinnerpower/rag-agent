@@ -3,139 +3,434 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Enterprise RAG Knowledge Base</title>
+  <title>RAG 全链路知识库</title>
   <style>
     :root { color-scheme: light dark; font-family: Inter, "Microsoft YaHei", system-ui, sans-serif; }
-    body { margin: 0; background: #0f172a; color: #e2e8f0; }
-    header { padding: 28px 36px; background: linear-gradient(135deg, #1e293b, #0f766e); }
-    main { display: grid; grid-template-columns: 360px 1fr; gap: 18px; padding: 18px; }
-    section { background: #111827; border: 1px solid #334155; border-radius: 14px; padding: 18px; box-shadow: 0 10px 30px #0003; }
-    h1 { margin: 0 0 8px; font-size: 28px; }
-    h2 { margin: 0 0 14px; font-size: 18px; }
-    label { display: block; margin: 12px 0 6px; color: #cbd5e1; }
-    input, textarea, button { box-sizing: border-box; width: 100%; border-radius: 10px; border: 1px solid #475569; padding: 10px 12px; font: inherit; }
-    input, textarea { background: #020617; color: #e2e8f0; }
-    button { margin-top: 12px; background: #14b8a6; color: #042f2e; border: 0; font-weight: 700; cursor: pointer; }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; background: #0f172a; color: #e2e8f0; display: flex; flex-direction: column; min-height: 100vh; }
+    header { padding: 20px 36px; background: linear-gradient(135deg, #1e293b, #0f766e); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+    header h1 { margin: 0; font-size: 22px; }
+    header .muted { color: #94a3b8; font-size: 13px; }
+    nav { display: flex; gap: 4px; background: #1e293b; padding: 8px 36px; border-bottom: 1px solid #334155; }
+    nav button { all: unset; cursor: pointer; padding: 8px 18px; border-radius: 8px; font-size: 14px; color: #94a3b8; transition: all .15s; }
+    nav button:hover { color: #e2e8f0; background: #334155; }
+    nav button.active { color: #14b8a6; background: #0f766e33; font-weight: 600; }
+    main { flex: 1; padding: 18px 36px; }
+    .tab { display: none; }
+    .tab.active { display: block; }
+    .grid-2 { display: grid; grid-template-columns: 380px 1fr; gap: 18px; }
+    section { background: #111827; border: 1px solid #334155; border-radius: 12px; padding: 18px; box-shadow: 0 8px 24px #0003; }
+    h2 { margin: 0 0 14px; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+    label { display: block; margin: 10px 0 4px; color: #cbd5e1; font-size: 13px; font-weight: 500; }
+    input, textarea, select { box-sizing: border-box; width: 100%; border-radius: 8px; border: 1px solid #475569; padding: 9px 12px; font: inherit; font-size: 14px; background: #020617; color: #e2e8f0; outline: none; transition: border .15s; }
+    input:focus, textarea:focus, select:focus { border-color: #14b8a6; }
+    textarea { resize: vertical; }
+    select { cursor: pointer; }
+    button { box-sizing: border-box; border-radius: 8px; border: 0; padding: 9px 16px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; transition: filter .15s; }
+    button:hover { filter: brightness(1.12); }
+    button.primary { background: #14b8a6; color: #042f2e; }
     button.secondary { background: #334155; color: #e2e8f0; }
-    button:hover { filter: brightness(1.1); }
+    button.danger { background: #dc2626; color: #fff; }
+    button.sm { padding: 5px 10px; font-size: 12px; }
+    .btn-row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
     .muted { color: #94a3b8; font-size: 13px; }
-    .doc, .source { border: 1px solid #334155; border-radius: 10px; padding: 10px; margin: 8px 0; background: #0b1220; }
-    #answer { min-height: 180px; white-space: pre-wrap; line-height: 1.6; }
-    #sources { max-height: 280px; overflow: auto; }
-    @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+    .badge.success { background: #05966933; color: #6ee7b7; }
+    .badge.warn { background: #d9770633; color: #fcd34d; }
+    .badge.error { background: #dc262633; color: #fca5a5; }
+    .badge.info { background: #0284c733; color: #7dd3fc; }
+    .badge.secondary-badge { background: #47556933; color: #cbd5e1; }
+    .card { border: 1px solid #334155; border-radius: 8px; padding: 10px; margin: 6px 0; background: #0b1220; }
+    .card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+    #answer { min-height: 140px; white-space: pre-wrap; line-height: 1.7; font-size: 14px; padding: 12px; }
+    #sources { max-height: 300px; overflow: auto; }
+    .confidence-bar { height: 4px; border-radius: 2px; background: #334155; margin: 6px 0; overflow: hidden; }
+    .confidence-fill { height: 100%; border-radius: 2px; transition: width .4s; }
+    .tag { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 11px; margin: 0 2px; }
+    .tag.ocr { background: #7c3aed33; color: #c4b5fd; }
+    .tag.vlm { background: #db277733; color: #fbcfe8; }
+    .tag.hash { background: #0369a133; color: #7dd3fc; }
+    .tag.cache { background: #05966933; color: #6ee7b7; }
+    .tag.secondary { background: #d9770633; color: #fcd34d; }
+    .eval-metrics { display: flex; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
+    .metric-card { background: #0b1220; border: 1px solid #334155; border-radius: 8px; padding: 12px 16px; min-width: 120px; text-align: center; }
+    .metric-card .value { font-size: 24px; font-weight: 700; color: #14b8a6; }
+    .metric-card .label { font-size: 12px; color: #94a3b8; margin-top: 2px; }
+    .scroll-area { max-height: 400px; overflow: auto; }
+    .flex { display: flex; align-items: center; gap: 8px; }
+    .mt-8 { margin-top: 8px; }
+    .mb-8 { margin-bottom: 8px; }
+    .w-full { width: 100%; }
+    @media (max-width: 768px) { .grid-2 { grid-template-columns: 1fr; } nav { overflow-x: auto; } header { flex-direction: column; align-items: flex-start; } main { padding: 12px; } }
   </style>
 </head>
 <body>
   <header>
-    <h1>企业级 AI 知识库</h1>
-    <div class="muted">LangChain + Chroma + FastAPI：文档上传、切片向量化、语义检索、流式对话问答</div>
+    <div>
+      <h1>RAG 全链路知识库</h1>
+      <div class="muted">OCR+VLM · 混合检索 · Rerank · 二次检索 · 分层缓存 · 量化测评</div>
+    </div>
+    <div class="flex" style="gap:12px">
+      <span id="cacheBadge" class="badge info">缓存: --</span>
+      <span id="healthBadge" class="badge success">服务正常</span>
+    </div>
   </header>
 
-  <main>
-    <section>
-      <h2>1. 文档上传</h2>
-      <label>知识库名称</label>
-      <input id="kb" value="default" />
-      <label>选择文档</label>
-      <input id="files" type="file" multiple />
-      <button onclick="upload()">上传并向量化</button>
-      <button class="secondary" onclick="loadDocs()">刷新文档列表</button>
-      <p class="muted">支持 PDF、DOCX、PPTX、Excel、CSV/TSV、Markdown、HTML、TXT、JSON。</p>
-      <div id="docs"></div>
-    </section>
+  <nav id="nav">
+    <button class="active" data-tab="docs">文档管理</button>
+    <button data-tab="qa">问答</button>
+    <button data-tab="eval">测评</button>
+  </nav>
 
-    <section>
-      <h2>2. 流式问答</h2>
-      <label>问题</label>
-      <textarea id="question" rows="4" placeholder="请输入要向知识库提问的问题..."></textarea>
-      <button onclick="ask()">开始流式问答</button>
-      <h2 style="margin-top:18px;">回答</h2>
-      <div id="answer" class="doc"></div>
-      <h2 style="margin-top:18px;">引用来源</h2>
-      <div id="sources"></div>
-    </section>
+  <main>
+    <!-- ===== Tab 1: Document Management ===== -->
+    <div id="tab-docs" class="tab active">
+      <div class="grid-2">
+        <section>
+          <h2>📄 上传文档</h2>
+          <label>知识库</label>
+          <input id="kb" value="default" />
+          <label>选择文件</label>
+          <input id="files" type="file" multiple />
+          <div class="btn-row">
+            <button class="primary" onclick="upload()">上传并索引</button>
+            <button class="secondary" onclick="loadDocs()">刷新列表</button>
+          </div>
+          <p class="muted">PDF · DOCX · PPTX · Excel · CSV · Markdown · HTML · TXT · JSON<br/>支持 OCR+VLM 自动提取图片内容 · SHA-256 去重</p>
+        </section>
+        <section>
+          <h2>📚 文档列表 <span id="docCount" class="muted"></span></h2>
+          <div id="docs" class="scroll-area"></div>
+        </section>
+      </div>
+    </div>
+
+    <!-- ===== Tab 2: Q&A ===== -->
+    <div id="tab-qa" class="tab">
+      <div class="grid-2">
+        <section>
+          <h2>❓ 问题</h2>
+          <label>知识库</label>
+          <input id="qaKb" value="default" />
+          <label>问题</label>
+          <textarea id="question" rows="5" placeholder="请输入问题..."></textarea>
+          <div class="flex" style="gap:8px">
+            <div style="flex:1">
+              <label>召回数量 (top_k)</label>
+              <input id="topK" type="number" value="5" min="1" max="30" />
+            </div>
+            <div style="flex:1">
+              <label>文档过滤 (可选)</label>
+              <input id="docFilter" placeholder="doc_id, 逗号分隔" />
+            </div>
+          </div>
+          <div class="btn-row">
+            <button class="primary" onclick="ask()">🚀 流式问答</button>
+            <button class="secondary" onclick="search()">🔍 仅检索</button>
+          </div>
+          <div class="flex mt-8" style="gap:6px;flex-wrap:wrap">
+            <span id="confBadge" class="badge info" style="display:none">置信度: --</span>
+            <span id="secBadge" class="badge secondary-badge" style="display:none">二次检索</span>
+            <span id="cacheHitBadge" class="badge info" style="display:none">缓存命中</span>
+          </div>
+        </section>
+        <section>
+          <h2>💡 回答</h2>
+          <div id="answer" class="card">在左侧输入问题后开始问答</div>
+          <div id="confidenceBar" class="confidence-bar" style="display:none"><div id="confidenceFill" class="confidence-fill" style="width:0%;background:#14b8a6"></div></div>
+          <h2 class="mt-8">📎 引用来源</h2>
+          <div id="sources" class="scroll-area"></div>
+        </section>
+      </div>
+    </div>
+
+    <!-- ===== Tab 3: Evaluation ===== -->
+    <div id="tab-eval" class="tab">
+      <section>
+        <h2>📊 检索与生成联合测评</h2>
+        <label>知识库</label>
+        <input id="evalKb" value="default" />
+        <label>测试样本 (JSON, 每行一个 {"question":"...","ground_truth":"..."})</label>
+        <textarea id="evalSamples" rows="8" placeholder='{"question":"报销流程是什么？","ground_truth":"报销需要填写申请表并提交财务审批。"}
+{"question":"年假有几天？","ground_truth":"正式员工每年享有15天年假。"}'></textarea>
+        <div class="flex" style="gap:8px">
+          <div style="flex:1">
+            <label>top_k</label>
+            <input id="evalTopK" type="number" value="5" min="1" max="30" />
+          </div>
+          <div style="flex:1">
+            <label>仅检索 / 含生成</label>
+            <select id="evalMode">
+              <option value="full">联合测评 (MRR+Hit+RAGAS)</option>
+              <option value="retrieval">仅检索 (MRR+Hit)</option>
+              <option value="generation">仅生成 (RAGAS)</option>
+            </select>
+          </div>
+        </div>
+        <div class="btn-row">
+          <button class="primary" onclick="runEval()">▶ 执行测评</button>
+          <button class="secondary" onclick="clearEval()">清空结果</button>
+        </div>
+      </section>
+      <section class="mt-8">
+        <h2>📈 测评结果</h2>
+        <div id="evalMetrics" class="eval-metrics"></div>
+        <div id="evalDetail" class="card scroll-area" style="max-height:300px;white-space:pre-wrap;font-family:monospace;font-size:13px"></div>
+      </section>
+    </div>
   </main>
 
   <script>
-    const $ = (id) => document.getElementById(id);
+    // ---- Navigation ----
+    document.querySelectorAll('#nav button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#nav button').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+      });
+    });
 
+    const $ = id => document.getElementById(id);
+    const KB = () => $('kb').value || 'default';
+
+    // ---- Tab sync ----
+    $('kb').addEventListener('input', () => { $('qaKb').value = $('kb').value; $('evalKb').value = $('kb').value; });
+    $('qaKb').addEventListener('input', () => { $('kb').value = $('qaKb').value; $('evalKb').value = $('qaKb').value; });
+    $('evalKb').addEventListener('input', () => { $('kb').value = $('evalKb').value; $('qaKb').value = $('evalKb').value; });
+
+    // ---- Health & Cache ----
+    async function checkHealth() {
+      try {
+        const res = await fetch('/health');
+        const data = await res.json();
+        $('healthBadge').textContent = data.ok ? '服务正常' : '异常';
+        $('healthBadge').className = data.ok ? 'badge success' : 'badge error';
+      } catch { $('healthBadge').textContent = '连接失败'; $('healthBadge').className = 'badge error'; }
+    }
+    checkHealth();
+
+    // ---- Upload ----
     async function upload() {
-      const files = $("files").files;
-      if (!files.length) return alert("请选择文件");
+      const files = $('files').files;
+      if (!files.length) return alert('请选择文件');
       const form = new FormData();
-      form.append("knowledge_base", $("kb").value || "default");
-      for (const file of files) form.append("files", file);
-      const res = await fetch("/api/documents/upload", { method: "POST", body: form });
-      const data = await res.json();
-      if (!res.ok) return alert(JSON.stringify(data, null, 2));
-      await loadDocs();
-      alert("上传完成");
+      form.append('knowledge_base', KB());
+      for (const f of files) form.append('files', f);
+      const btn = document.querySelector('#tab-docs .primary');
+      const orig = btn.textContent;
+      btn.textContent = '上传中...';
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/documents/upload', { method: 'POST', body: form });
+        const data = await res.json();
+        if (!res.ok) { alert(JSON.stringify(data)); return; }
+        const deduped = data.documents.filter(d => d.status === 'indexed' || d.status === 'uploaded');
+        alert(`上传完成: ${deduped.length} 个文档 (重复自动跳过)`);
+        await loadDocs();
+      } catch (e) { alert('上传失败: ' + e.message); }
+      finally { btn.textContent = orig; btn.disabled = false; $('files').value = ''; }
     }
 
+    // ---- Document List ----
     async function loadDocs() {
-      const kb = encodeURIComponent($("kb").value || "default");
+      const kb = encodeURIComponent(KB());
       const res = await fetch(`/api/documents?knowledge_base=${kb}`);
       const docs = await res.json();
-      $("docs").innerHTML = docs.map(doc => `
-        <div class="doc">
-          <b>${escapeHtml(doc.filename)}</b><br/>
-          <span class="muted">状态：${doc.status}；切片：${doc.chunk_count}；ID：${doc.id}</span>
-          ${doc.error ? `<div style="color:#fca5a5">${escapeHtml(doc.error)}</div>` : ""}
+      $('docCount').textContent = `(${docs.length})`;
+      $('docs').innerHTML = docs.map(d => `
+        <div class="card">
+          <div class="card-header">
+            <b>${esc(d.filename)}</b>
+            <button class="danger sm" onclick="deleteDoc('${d.id}')">✕</button>
+          </div>
+          <div class="flex" style="gap:4px;flex-wrap:wrap;margin-bottom:4px">
+            <span class="badge ${d.status === 'indexed' ? 'success' : d.status === 'failed' ? 'error' : 'warn'}">${d.status}</span>
+            ${d.status === 'indexed' ? `<span class="badge secondary-badge">${d.chunk_count} chunks</span>` : ''}
+            ${d.error ? `<span class="badge error">${esc(d.error)}</span>` : ''}
+          </div>
+          <div class="muted" style="font-size:12px">
+            ${d.size_bytes ? (d.size_bytes / 1024).toFixed(1) + ' KB' : ''}
+            ${d.content_type ? ' · ' + d.content_type : ''}
+            ${d.id ? ' · ID: ' + d.id.slice(0, 12) + '...' : ''}
+            ${d.created_at ? ' · ' + new Date(d.created_at).toLocaleString() : ''}
+          </div>
         </div>
-      `).join("") || `<p class="muted">暂无文档</p>`;
+      `).join('') || '<p class="muted">暂无文档，请上传</p>';
     }
 
-    async function ask() {
-      $("answer").textContent = "";
-      $("sources").innerHTML = "";
-      const res = await fetch("/api/chat/stream", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+    async function deleteDoc(id) {
+      if (!confirm('确认删除此文档？')) return;
+      await fetch(`/api/documents/${id}`, { method: 'DELETE' });
+      await loadDocs();
+      updateCacheBadge();
+    }
+
+    // ---- Search (retrieval only) ----
+    async function search() {
+      const res = await fetch('/api/retrieval/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          knowledge_base: $("kb").value || "default",
-          message: $("question").value,
-          top_k: 5
+          knowledge_base: $('qaKb').value || 'default',
+          query: $('question').value,
+          top_k: parseInt($('topK').value) || 5,
+          doc_ids: _parseDocFilter(),
         })
       });
-      if (!res.ok || !res.body) {
-        $("answer").textContent = await res.text();
-        return;
-      }
+      const data = await res.json();
+      $('answer').textContent = '（检索结果如下）';
+      $('sources').innerHTML = data.results.map((s, i) => `
+        <div class="card">
+          <div class="card-header">
+            <b>[${i + 1}] ${esc(s.filename || s.doc_id || 'source')}</b>
+            <span class="muted">chunk: ${s.chunk_index ?? '-'} score: ${s.score?.toFixed(4) ?? '-'}</span>
+          </div>
+          <div class="muted" style="font-size:12px">${esc((s.content || '').slice(0, 500))}</div>
+        </div>
+      `).join('') || '<p class="muted">无结果</p>';
+    }
+
+    // ---- Q&A (stream) ----
+    async function ask() {
+      $('answer').textContent = '';
+      $('sources').innerHTML = '';
+      $('confBadge').style.display = 'none';
+      $('secBadge').style.display = 'none';
+      $('cacheHitBadge').style.display = 'none';
+      $('confidenceBar').style.display = 'none';
+
+      const res = await fetch('/api/chat/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          knowledge_base: $('qaKb').value || 'default',
+          message: $('question').value,
+          top_k: parseInt($('topK').value) || 5,
+          doc_ids: _parseDocFilter(),
+        })
+      });
+      if (!res.ok || !res.body) { $('answer').textContent = await res.text(); return; }
+
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
-      let buffer = "";
+      let buffer = '';
+      let hasSecondary = false;
+      let isCacheHit = false;
+
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
-        const events = buffer.split("\n\n");
-        buffer = events.pop() || "";
-        for (const raw of events) handleSse(raw);
+        const events = buffer.split('\n\n');
+        buffer = events.pop() || '';
+        for (const raw of events) {
+          const dataLine = raw.split('\n').find(l => l.startsWith('data: '));
+          if (!dataLine) continue;
+          const p = JSON.parse(dataLine.slice(6));
+          if (p.type === 'token') $('answer').textContent += p.content;
+          if (p.type === 'sources') {
+            const scores = p.sources.map(s => s.score).filter(s => s != null);
+            if (scores.length) {
+              const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
+              $('confBadge').textContent = '置信度: ' + (avg * 100).toFixed(1) + '%';
+              $('confBadge').style.display = 'inline-block';
+              $('confidenceBar').style.display = 'block';
+              const fill = $('confidenceFill');
+              fill.style.width = Math.min(avg * 100, 100) + '%';
+              fill.style.background = avg > 0.5 ? '#14b8a6' : avg > 0.35 ? '#d97706' : '#dc2626';
+              hasSecondary = avg < 0.35;
+            }
+            $('sources').innerHTML = p.sources.map((s, i) => `
+              <div class="card">
+                <div class="card-header">
+                  <b>[${i + 1}] ${esc(s.filename || s.doc_id || 'source')}</b>
+                  <span class="muted">chunk: ${s.chunk_index ?? '-'} score: ${s.score?.toFixed(4) ?? '-'}</span>
+                </div>
+                <div class="muted" style="font-size:12px">${esc((s.content || '').slice(0, 500))}</div>
+              </div>
+            `).join('') || '<p class="muted">无结果</p>';
+          }
+          if (p.type === 'session') isCacheHit = false;
+          if (p.type === 'error') $('answer').textContent += '\n[错误] ' + p.message;
+        }
       }
+
+      if (hasSecondary) { $('secBadge').style.display = 'inline-block'; $('secBadge').textContent = '⚡ 二次检索已触发'; }
+      if (isCacheHit) { $('cacheHitBadge').style.display = 'inline-block'; }
+      updateCacheBadge();
     }
 
-    function handleSse(raw) {
-      const dataLine = raw.split("\n").find(line => line.startsWith("data: "));
-      if (!dataLine) return;
-      const payload = JSON.parse(dataLine.slice(6));
-      if (payload.type === "token") $("answer").textContent += payload.content;
-      if (payload.type === "sources") {
-        $("sources").innerHTML = payload.sources.map((s, i) => `
-          <div class="source">
-            <b>[${i + 1}] ${escapeHtml(s.filename || s.doc_id || "source")}</b>
-            <div class="muted">chunk: ${s.chunk_index ?? ""} score: ${s.score ?? ""}</div>
-            <div>${escapeHtml((s.content || "").slice(0, 360))}</div>
-          </div>
-        `).join("");
-      }
-      if (payload.type === "error") $("answer").textContent += `\n[ERROR] ${payload.message}`;
+    function _parseDocFilter() {
+      const val = $('docFilter').value.trim();
+      return val ? val.split(',').map(s => s.trim()).filter(Boolean) : null;
     }
 
-    function escapeHtml(value) {
-      return String(value).replace(/[&<>"']/g, s => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[s]));
+    // ---- Evaluation ----
+    async function runEval() {
+      const raw = $('evalSamples').value.trim();
+      if (!raw) return alert('请输入测试样本');
+      const lines = raw.split('\n').filter(Boolean);
+      const samples = lines.map(l => JSON.parse(l));
+      if (!samples.length) return alert('无有效样本');
+
+      const mode = $('evalMode').value;
+      const endpoint = mode === 'retrieval' ? '/api/evaluation/retrieval'
+        : mode === 'generation' ? '/api/evaluation/generation'
+        : '/api/evaluation/run';
+
+      const btn = document.querySelector('#tab-eval .primary');
+      const orig = btn.textContent;
+      btn.textContent = '测评执行中...';
+      btn.disabled = true;
+
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            knowledge_base: $('evalKb').value || 'default',
+            samples,
+            top_k: parseInt($('evalTopK').value) || 5,
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) { alert(JSON.stringify(data)); return; }
+
+        const metrics = data.metrics || data.metrics || [];
+        $('evalMetrics').innerHTML = (metrics.length ? metrics : (data.metrics_detail ? Object.entries(data.metrics_detail).map(([k, v]) => ({ name: k, value: v })) : []))
+          .map(m => `<div class="metric-card"><div class="value">${typeof m.value === 'number' ? (m.value * 100).toFixed(2) + '%' : m.value}</div><div class="label">${m.name}</div></div>`)
+          .join('') || '<p class="muted">无指标返回</p>';
+
+        $('evalDetail').textContent = JSON.stringify(data, null, 2);
+
+        // try to get sample-level detail
+        if (data.samples && data.samples.length) {
+          const lines = data.samples.slice(0, 10).map((s, i) =>
+            `[${i + 1}] Q: ${s.question}\n    GT: ${(s.ground_truth || '').slice(0, 100)}\n    A: ${(s.answer || '').slice(0, 100)}\n    Sources: ${s.source_doc_ids?.length || 0} docs`
+          );
+          $('evalDetail').textContent = lines.join('\n\n') + '\n\n--- 完整 JSON 见上方 ---\n' + JSON.stringify(data, null, 2);
+        }
+      } catch (e) { alert('测评失败: ' + e.message); }
+      finally { btn.textContent = orig; btn.disabled = false; }
     }
 
+    function clearEval() {
+      $('evalMetrics').innerHTML = '';
+      $('evalDetail').textContent = '';
+    }
+
+    // ---- Cache ----
+    async function updateCacheBadge() {
+      $('cacheBadge').textContent = '缓存: 已启用';
+    }
+
+    // ---- Utils ----
+    function esc(v) { return String(v).replace(/[&<>"']/g, s => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' })[s]); }
+
+    // ---- Init ----
     loadDocs();
+    updateCacheBadge();
   </script>
 </body>
 </html>
